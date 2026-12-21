@@ -1,0 +1,400 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net — default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Primitives
+    // -------------------------------------------------------------------------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 2 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function clubPath(clubId) {
+      return /databases/$(database)/documents/clubs/$(clubId);
+    }
+
+    function memberPath(clubId, uid) {
+      return /databases/$(database)/documents/clubs/$(clubId)/members/$(uid);
+    }
+
+    function getClub(clubId) {
+      return get(clubPath(clubId));
+    }
+
+    function isPrimaryAdmin() {
+      return isVerified() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'maro_199450@yahoo.com';
+    }
+
+    function isClubOwner(clubId) {
+      return isSignedIn() && exists(clubPath(clubId)) && getClub(clubId).data.ownerId == request.auth.uid;
+    }
+
+    function isClubMember(clubId) {
+      return isSignedIn() && exists(memberPath(clubId, request.auth.uid));
+    }
+
+    function canReadClubContent(clubId) {
+      return isVerified() && (isClubMember(clubId) || isClubOwner(clubId));
+    }
+
+    function canManageCards(clubId) {
+      return isVerified() && (isClubOwner(clubId) || isPrimaryAdmin());
+    }
+
+    function canWriteClubContent(clubId) {
+      return isVerified() && (
+        isClubOwner(clubId) ||
+        isPrimaryAdmin() ||
+        (isClubMember(clubId) && exists(clubPath(clubId)) && getClub(clubId).data.allowMemberWrites == true)
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints (Static checks only — no get/exists/diff)
+    // -------------------------------------------------------------------------
+    function isValidClub(data, clubId) {
+      return data.keys().hasAll([
+        'id', 'name', 'ownerId', 'ownerName', 'isOpenJoin', 'allowMemberWrites', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'name', 'ownerId', 'ownerName', 'isOpenJoin', 'allowMemberWrites', 'createdAt', 'updatedAt'
+      ]) &&
+      data.id == clubId &&
+      isValidId(data.id) &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+      data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+      data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
+      data.isOpenJoin is bool &&
+      data.allowMemberWrites is bool &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidClubMember(data, memberId) {
+      return data.keys().hasAll(['userId', 'displayName', 'role', 'joinedAt']) &&
+      data.keys().hasOnly(['userId', 'displayName', 'role', 'joinedAt']) &&
+      data.userId == memberId &&
+      data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+      data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+      data.role in ['owner', 'member'] &&
+      data.joinedAt is timestamp;
+    }
+
+    function isValidStatValue(val) {
+      return val is number && val >= 1 && val <= 99;
+    }
+
+    function isValidCardStats(stats) {
+      return stats is map &&
+      stats.keys().hasAll(['pac', 'sho', 'pas', 'dri', 'def', 'phy']) &&
+      stats.keys().hasOnly(['pac', 'sho', 'pas', 'dri', 'def', 'phy']) &&
+      isValidStatValue(stats.pac) &&
+      isValidStatValue(stats.sho) &&
+      isValidStatValue(stats.pas) &&
+      isValidStatValue(stats.dri) &&
+      isValidStatValue(stats.def) &&
+      isValidStatValue(stats.phy);
+    }
+
+    function isValidPlayerCard(data, cardId) {
+      return data.keys().hasAll([
+        'id', 'name', 'ovr', 'position', 'tier', 'displayMode', 'stats',
+        'isCustom', 'authorId', 'clientCreatedAt', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'name', 'cardLabel', 'ovr', 'position', 'tier', 'displayMode', 'imageUrl',
+        'club', 'nationality', 'stats', 'isCustom', 'authorId', 'clientCreatedAt',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.id == cardId &&
+      isValidId(data.id) &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+      (!('cardLabel' in data) || (data.cardLabel is string && data.cardLabel.size() <= 80)) &&
+      data.ovr is number && data.ovr >= 40 && data.ovr <= 99 &&
+      data.position in ['GK', 'CB', 'LB', 'RB', 'CDM', 'CM', 'CAM', 'LM', 'RM', 'LW', 'RW', 'CF', 'ST'] &&
+      data.tier in ['gold', 'icon', 'silver', 'bronze', 'totw', 'toty', 'hero'] &&
+      data.displayMode in ['full-card', 'portrait'] &&
+      (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 650000)) &&
+      (!('club' in data) || (data.club is string && data.club.size() <= 80)) &&
+      (!('nationality' in data) || (data.nationality is string && data.nationality.size() <= 80)) &&
+      isValidCardStats(data.stats) &&
+      data.isCustom is bool &&
+      data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+      data.clientCreatedAt is number &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidSlotItem(val) {
+      return val == null || (val is string && val.size() >= 1 && val.size() <= 128);
+    }
+
+    function isValidSquad(data, squadId) {
+      return data.keys().hasAll([
+        'id', 'name', 'accentColor', 'formation', 'tacticalStyle',
+        'starters', 'bench', 'authorId', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'name', 'accentColor', 'formation', 'tacticalStyle',
+        'starters', 'bench', 'authorId', 'clientUpdatedAt', 'createdAt', 'updatedAt'
+      ]) &&
+      data.id == squadId &&
+      isValidId(data.id) &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+      data.accentColor is string && data.accentColor.size() >= 4 && data.accentColor.size() <= 20 &&
+      data.formation in [
+        '4-3-3', '4-3-3 (2)', '4-3-3 (3)', '4-3-3 (4)', '4-3-3 (5)',
+        '4-4-2', '4-4-2 (2)', '4-4-1-1', '4-4-1-1 (2)',
+        '4-2-3-1', '4-2-3-1 (2)', '4-5-1', '4-5-1 (2)', '4-1-4-1',
+        '4-1-2-1-2', '4-1-2-1-2 (2)', '4-3-1-2', '4-2-2-2', '4-3-2-1', '4-2-1-3', '4-2-4',
+        '3-5-2', '3-4-2-1', '3-4-1-2', '3-4-3', '3-4-3 (2)', '3-1-4-2',
+        '5-3-2', '5-2-3', '5-2-1-2', '5-4-1', '5-4-1 (2)'
+      ] &&
+      data.tacticalStyle in ['balanced', 'attacking', 'counter', 'possession'] &&
+      data.starters is list && data.starters.size() == 11 && isValidSlotItem(data.starters[0]) &&
+      data.bench is list && (data.bench.size() == 7 || data.bench.size() == 5) && isValidSlotItem(data.bench[0]) &&
+      data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+      data.clientUpdatedAt is number &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidTeamMatchStats(stats) {
+      return stats is map &&
+      stats.keys().hasAll([
+        'possession', 'shots', 'shotsOnTarget', 'xg', 'passes',
+        'tackles', 'corners', 'yellowCards', 'redCards'
+      ]) &&
+      stats.keys().hasOnly([
+        'possession', 'shots', 'shotsOnTarget', 'xg', 'passes',
+        'tackles', 'corners', 'yellowCards', 'redCards'
+      ]) &&
+      stats.possession is number &&
+      stats.shots is number &&
+      stats.shotsOnTarget is number &&
+      stats.xg is number &&
+      stats.passes is number &&
+      stats.tackles is number &&
+      stats.corners is number &&
+      stats.yellowCards is number &&
+      stats.redCards is number;
+    }
+
+    function isValidMatchRecord(data, matchId) {
+      return data.keys().hasAll([
+        'id', 'playedAt', 'homeSquadId', 'awaySquadId', 'homeSquadName',
+        'awaySquadName', 'homeFormation', 'awayFormation', 'homeScore',
+        'awayScore', 'homeStats', 'awayStats', 'events', 'authorId',
+        'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'playedAt', 'homeSquadId', 'awaySquadId', 'homeSquadName',
+        'awaySquadName', 'homeFormation', 'awayFormation', 'homeScore',
+        'awayScore', 'motmCardId', 'motmName', 'motmRating', 'homeStats',
+        'awayStats', 'events', 'authorId', 'createdAt', 'updatedAt'
+      ]) &&
+      data.id == matchId &&
+      isValidId(data.id) &&
+      data.playedAt is number &&
+      data.homeSquadId is string && data.homeSquadId.size() >= 1 && data.homeSquadId.size() <= 128 &&
+      data.awaySquadId is string && data.awaySquadId.size() >= 1 && data.awaySquadId.size() <= 128 &&
+      data.homeSquadName is string && data.homeSquadName.size() >= 1 && data.homeSquadName.size() <= 80 &&
+      data.awaySquadName is string && data.awaySquadName.size() >= 1 && data.awaySquadName.size() <= 80 &&
+      data.homeFormation is string && data.homeFormation.size() >= 3 && data.homeFormation.size() <= 20 &&
+      data.awayFormation is string && data.awayFormation.size() >= 3 && data.awayFormation.size() <= 20 &&
+      data.homeScore is number && data.homeScore >= 0 && data.homeScore <= 99 &&
+      data.awayScore is number && data.awayScore >= 0 && data.awayScore <= 99 &&
+      (!('motmCardId' in data) || (data.motmCardId is string && data.motmCardId.size() <= 128)) &&
+      (!('motmName' in data) || (data.motmName is string && data.motmName.size() <= 80)) &&
+      (!('motmRating' in data) || (data.motmRating is number && data.motmRating >= 0 && data.motmRating <= 10)) &&
+      isValidTeamMatchStats(data.homeStats) &&
+      isValidTeamMatchStats(data.awayStats) &&
+      data.events is list && data.events.size() <= 80 &&
+      (data.events.size() == 0 || data.events[0] is map) &&
+      data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // /clubs/{clubId}
+    // -------------------------------------------------------------------------
+    match /clubs/{clubId} {
+      allow get: if isVerified() && isValidId(clubId) && (
+        resource == null ||
+        existing().ownerId == request.auth.uid ||
+        existing().isOpenJoin == true ||
+        isClubMember(clubId)
+      );
+
+      allow list: if isVerified() && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerified() &&
+        isValidId(clubId) &&
+        isValidClub(incoming(), clubId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(clubId) &&
+        isValidClub(incoming(), clubId) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'isOpenJoin', 'allowMemberWrites', 'updatedAt'
+        ]);
+
+      allow delete: if isVerified() && isValidId(clubId) && existing().ownerId == request.auth.uid;
+
+      // -----------------------------------------------------------------------
+      // /clubs/{clubId}/members/{memberId}
+      // -----------------------------------------------------------------------
+      match /members/{memberId} {
+        allow get: if isVerified() && isValidId(clubId) && isValidId(memberId) && (
+          memberId == request.auth.uid ||
+          isClubOwner(clubId) ||
+          isClubMember(clubId)
+        );
+
+        allow list: if canReadClubContent(clubId);
+
+        allow create: if isVerified() &&
+          isValidId(clubId) &&
+          isValidId(memberId) &&
+          memberId == request.auth.uid &&
+          isValidClubMember(incoming(), memberId) &&
+          incoming().joinedAt == request.time &&
+          exists(clubPath(clubId)) && (
+            (incoming().role == 'owner' && getClub(clubId).data.ownerId == request.auth.uid) ||
+            (incoming().role == 'member' && getClub(clubId).data.isOpenJoin == true)
+          );
+
+        allow update: if isVerified() &&
+          isValidId(clubId) &&
+          isValidId(memberId) &&
+          memberId == request.auth.uid &&
+          isValidClubMember(incoming(), memberId) &&
+          incoming().userId == existing().userId &&
+          incoming().role == existing().role &&
+          incoming().joinedAt == existing().joinedAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName']);
+
+        allow delete: if isVerified() && isValidId(clubId) && isValidId(memberId) && (
+          (memberId == request.auth.uid && existing().role != 'owner') ||
+          (isClubOwner(clubId) && memberId != request.auth.uid)
+        );
+      }
+
+      // -----------------------------------------------------------------------
+      // /clubs/{clubId}/cards/{cardId}
+      // -----------------------------------------------------------------------
+      match /cards/{cardId} {
+        allow get: if isValidId(clubId) && isValidId(cardId) && canReadClubContent(clubId);
+        allow list: if isValidId(clubId) && canReadClubContent(clubId);
+
+        allow create: if isVerified() &&
+          isValidId(clubId) &&
+          isValidId(cardId) &&
+          isValidPlayerCard(incoming(), cardId) &&
+          incoming().authorId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canManageCards(clubId);
+
+        allow update: if isVerified() &&
+          isValidId(clubId) &&
+          isValidId(cardId) &&
+          isValidPlayerCard(incoming(), cardId) &&
+          incoming().authorId == existing().authorId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().clientCreatedAt == existing().clientCreatedAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'cardLabel', 'ovr', 'position', 'tier', 'displayMode', 'imageUrl',
+            'club', 'nationality', 'stats', 'updatedAt'
+          ]) &&
+          canManageCards(clubId);
+
+        allow delete: if isValidId(clubId) && isValidId(cardId) && canManageCards(clubId);
+      }
+
+      // -----------------------------------------------------------------------
+      // /clubs/{clubId}/squads/{squadId}
+      // -----------------------------------------------------------------------
+      match /squads/{squadId} {
+        allow get: if isValidId(clubId) && isValidId(squadId) && canReadClubContent(clubId);
+        allow list: if isValidId(clubId) && canReadClubContent(clubId);
+
+        allow create: if isVerified() &&
+          isValidId(clubId) &&
+          isValidId(squadId) &&
+          isValidSquad(incoming(), squadId) &&
+          incoming().authorId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canWriteClubContent(clubId);
+
+        allow update: if isVerified() &&
+          isValidId(clubId) &&
+          isValidId(squadId) &&
+          isValidSquad(incoming(), squadId) &&
+          incoming().authorId == existing().authorId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'accentColor', 'formation', 'tacticalStyle',
+            'starters', 'bench', 'clientUpdatedAt', 'updatedAt'
+          ]) &&
+          canWriteClubContent(clubId);
+
+        allow delete: if isValidId(clubId) && isValidId(squadId) && canWriteClubContent(clubId);
+      }
+
+      // -----------------------------------------------------------------------
+      // /clubs/{clubId}/matches/{matchId}
+      // -----------------------------------------------------------------------
+      match /matches/{matchId} {
+        allow get: if isValidId(clubId) && isValidId(matchId) && canReadClubContent(clubId);
+        allow list: if isValidId(clubId) && canReadClubContent(clubId);
+
+        allow create: if isVerified() &&
+          isValidId(clubId) &&
+          isValidId(matchId) &&
+          isValidMatchRecord(incoming(), matchId) &&
+          incoming().authorId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          canWriteClubContent(clubId);
+
+        allow update: if false;
+
+        allow delete: if isValidId(clubId) && isValidId(matchId) && canWriteClubContent(clubId);
+      }
+    }
+  }
+}

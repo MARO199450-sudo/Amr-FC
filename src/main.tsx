@@ -1,0 +1,22 @@
+import {createRoot} from 'react-dom/client';
+import {registerSW} from 'virtual:pwa-register';
+import App from './App.tsx';
+import {ErrorBoundary} from './components/ErrorBoundary.tsx';
+import {LanguageProvider} from './utils/i18n.tsx';
+import './index.css';
+
+if (import.meta.env.DEV && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.getRegistrations().then((regs) => {
+    regs.forEach((reg) => void reg.unregister());
+  });
+} else {
+  registerSW({immediate: true});
+}
+
+createRoot(document.getElementById('root')!).render(
+  <LanguageProvider>
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
+  </LanguageProvider>
+);

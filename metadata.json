@@ -1,0 +1,6 @@
+{
+  "name": "تكتيك FC — صانع التشكيلات ومحاكاة كروت فيفا",
+  "description": "منصة متكاملة لإضافة صور كروت فيفا، بناء التشكيلات التكتيكية على الملعب، ومحاكاة المباريات بين الفرق المختارة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
